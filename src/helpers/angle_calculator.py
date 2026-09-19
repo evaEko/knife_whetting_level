@@ -41,3 +41,22 @@ def spin_rate(gyro, axis):
     (such as tilting the blade), regardless of the blade's current inclination.
     """
     return abs(_dot(gyro, axis))
+
+
+def spin_purity(gyro, axis):
+    """Fraction of the gyro vector's magnitude directed along `axis`, in [0.0, 1.0].
+
+    Near 1.0: rotation almost entirely about `axis` — the magnet-mounted sensor
+    coin-spinning on the blade face, which by construction rotates about the
+    blade-face normal alone. Near 0.0: rotation almost entirely transverse to
+    `axis` — blade-tilting motion, which necessarily rotates `axis` itself and so
+    cannot be dominated by rotation about it.
+
+    Returns 0.0 when `gyro`'s magnitude is too small to carry directional
+    information (device essentially still), rather than an arbitrary or
+    noise-driven ratio.
+    """
+    total = math.sqrt(_dot(gyro, gyro))
+    if total < 1e-6:
+        return 0.0
+    return abs(_dot(gyro, axis)) / total

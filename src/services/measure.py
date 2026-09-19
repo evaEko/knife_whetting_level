@@ -1,11 +1,12 @@
 from utime import ticks_ms, ticks_diff
-from helpers.angle_calculator import calculate_angle, spin_rate
+from helpers.angle_calculator import calculate_angle, spin_rate, spin_purity
 from services.logging import log
 
 _DRIFT_VEL_THRESHOLD = 0.10
 _DRIFT_DEV_THRESHOLD = 0.4
 _SPIKE_THRESHOLD     = 10.0
 _SPIN_THRESHOLD      = 0.5     # rad/s, matches the old is_spinning() default
+_SPIN_PURITY_THRESHOLD = 0.87  # cos(~29.5 deg); coin-spin axis within ~30 deg of n_stone
 _ALPHA_FROZEN        = 0.995
 _ALPHA_ACTIVE        = 0.70
 _LOG_INTERVAL        = 500
@@ -42,30 +43,37 @@ class MeasureService:
             self._angle = raw
             self._prev_angle = raw
             return
-        self._snap_if_stopped(raw)
-        alpha = self._select_alpha(raw)
+        spinning = self._is_spinning_on_stone()
+        self._snap_if_stopped(raw, spinning)
+        alpha = self._select_alpha(raw, spinning)
         self._prev_angle = self._angle
         self._angle = alpha * self._angle + (1.0 - alpha) * raw
 
-    def _snap_if_stopped(self, raw):
+    def _snap_if_stopped(self, raw, spinning):
         """If the filter is lost after a coin-spin but that spin has stopped, snap to raw."""
-        if not self._is_spinning_on_stone() and abs(raw - self._angle) >= _SPIKE_THRESHOLD:
+        if not spinning and abs(raw - self._angle) >= _SPIKE_THRESHOLD:
             self._angle = raw
             self._prev_angle = raw
 
     def _is_spinning_on_stone(self):
-        """True while rotating fast about the n_stone axis (the magnet coin-spin that can
-        cause transient quaternion drift). Rotation about any other axis — e.g. tilting the
-        blade while sharpening — doesn't count, so real motion isn't mistaken for a spin."""
+        """True only while rotation is both fast AND purely about the n_stone axis —
+        the magnet's coin-spin. A fast rotation that also carries a large transverse
+        component (blade-tilting, which necessarily rotates n_stone itself) does not
+        count, however large its n_stone-axis projection happens to be."""
         gyro = self._imu.get_angular_velocity()
-        return spin_rate(gyro, self._calibration.n_stone) >= _SPIN_THRESHOLD
+        axis = self._calibration.n_stone
+        if spin_rate(gyro, axis) < _SPIN_THRESHOLD:
+            return False
+        return spin_purity(gyro, axis) >= _SPIN_PURITY_THRESHOLD
 
-    def _select_alpha(self, raw):
-        """Freeze on spikes, track quickly while moving, hold steady otherwise."""
+    def _select_alpha(self, raw, spinning):
+        """Freeze only on a spike that's actually a coin-spin; track a spike-sized
+        but impure (real-motion) deviation at the active rate; hold steady
+        otherwise."""
         smooth_vel = abs(self._angle - self._prev_angle)
         deviation  = abs(raw - self._angle)
         if deviation >= _SPIKE_THRESHOLD:
-            return _ALPHA_FROZEN
+            return _ALPHA_FROZEN if spinning else _ALPHA_ACTIVE
         if smooth_vel >= _DRIFT_VEL_THRESHOLD or deviation >= _DRIFT_DEV_THRESHOLD:
             return _ALPHA_ACTIVE
         return _ALPHA_FROZEN
