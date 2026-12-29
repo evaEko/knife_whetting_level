@@ -10,7 +10,6 @@ class InitState(State):
         app.imu.init()
         app.buttons.init()
         app.calibration.load()
-        app.battery.show_splash()
 
     def update(self, app):
         from states.measure_state import MeasureState

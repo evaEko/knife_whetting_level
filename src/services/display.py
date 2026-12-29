@@ -80,25 +80,6 @@ class DisplayService:
                     cursor += len(str(item)) * 8 + 2
         d.show()
 
-    def show_battery(self, pct, charging=False):
-        d = self._display
-        d.fill(0)
-        if pct is None:
-            d.text("To charge", 0, 0, 1)
-            d.large_text("PLUG", 8, 12, scale=2, char_pitch=7)
-            d.text("low=pass", 0, 32, 1)
-        else:
-            d.text("CHG" if charging else "BAT", (72 - 24) // 2, 2, 1)
-            pct_str = "{}%".format(pct)
-            pw = len(pct_str) * 16
-            d.large_text(pct_str, (72 - pw) // 2, 14, scale=2)
-            bx, by, bw, bh = 6, 33, 60, 5
-            d.fb.rect(bx, by, bw, bh, 1)
-            filled = int(bw * pct / 100)
-            if filled > 0:
-                d.fb.fill_rect(bx, by, filled, bh, 1)
-        d.show()
-
     def show_ble_status(self, connected, enabled):
         if connected:
             status = "connected"

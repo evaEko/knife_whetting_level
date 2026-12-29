@@ -51,10 +51,7 @@ ble_handler = BleCommandHandler(
     config_service=config,
     imu_service=imu,
 )
-battery     = BatteryService(
-    display_service=display,
-    button_service=buttons,
-)
+battery     = BatteryService()
 
 
 def _deviation():
