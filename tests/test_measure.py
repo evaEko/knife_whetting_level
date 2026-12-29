@@ -122,6 +122,29 @@ def test_sub_spike_drift_during_a_real_spin_does_not_leak_through():
     )
 
 
+def test_confirmed_spin_is_pinned_exactly_not_just_heavily_damped():
+    """A 0.995 alpha still blends in 0.5% of raw on every tick -- negligible
+    for a brief spin, but a long or very fast one eventually catches up to
+    whatever raw is reading, the same gradual-leak failure mode as an
+    undamped filter, just slower. Since a confirmed coin-spin's angle is
+    mathematically invariant, there is no reason to let any of raw in at
+    all: the pin must be exact, holding even across a long spin with a
+    large, sustained raw deviation."""
+    measure, imu = _measure()
+
+    imu.gravity = _gravity_for_angle(40.0)
+    measure.update()
+
+    imu.gyro = (0.0, 0.0, 0.6)  # fast, pure spin about n_stone throughout
+    imu.gravity = _gravity_for_angle(55.0)  # large, sustained raw deviation
+    for _ in range(200):
+        measure.update()
+
+    assert measure.angle() == 40.0, (
+        "filter leaked to {:.4f} over a long spin -- the pin isn't exact".format(measure.angle())
+    )
+
+
 def test_settle_hold_outlasts_a_spin_that_just_stopped():
     """The BNO085's quaternion can still be re-converging for a short window
     after the rotation itself has already stopped -- not just during it. A
