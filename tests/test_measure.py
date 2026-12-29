@@ -12,6 +12,7 @@ _utime.ticks_diff = lambda a, b: a - b
 
 sys.path.insert(0, 'src')
 
+import services.measure as measure_module
 from services.measure import MeasureService
 
 
@@ -96,6 +97,69 @@ def test_genuine_coin_spin_still_suppresses_the_transient_spike():
     assert abs(measure.angle() - 10.0) <= 1.0, (
         "filter jumped to {:.2f} on a transient spin-induced spike".format(measure.angle())
     )
+
+
+def test_sub_spike_drift_during_a_real_spin_does_not_leak_through():
+    """A confirmed coin-spin (fast, pure rotation about n_stone) can leave the
+    quaternion's gravity estimate a few degrees off the true angle without ever
+    producing a single tick that deviates by the full 10 deg spike threshold --
+    the drift can accumulate gradually, tick by tick. Each such tick must still
+    be frozen, not tracked, or the display gains angle over the course of a
+    real-world spin even though no individual sample looked like a spike."""
+    measure, imu = _measure()
+
+    imu.gravity = _gravity_for_angle(40.0)
+    measure.update()
+
+    imu.gyro = (0.0, 0.0, 0.6)  # fast, pure spin about n_stone throughout
+    for drift in (0.5, 1.0, 1.5, 2.0, 2.5, 3.0):
+        imu.gravity = _gravity_for_angle(40.0 + drift)
+        measure.update()
+
+    assert abs(measure.angle() - 40.0) <= 0.5, (
+        "filter drifted to {:.2f} from gradual sub-spike movement during a "
+        "confirmed pure spin".format(measure.angle())
+    )
+
+
+def test_settle_hold_outlasts_a_spin_that_just_stopped():
+    """The BNO085's quaternion can still be re-converging for a short window
+    after the rotation itself has already stopped -- not just during it. A
+    deviation that shows up the instant a spin ends must still be held, not
+    tracked, until the settle hold (_SETTLE_HOLD_MS) elapses."""
+    now = [0]
+    measure_module.ticks_ms = lambda: now[0]
+    measure_module.ticks_diff = lambda a, b: a - b
+    try:
+        measure, imu = _measure()
+
+        imu.gravity = _gravity_for_angle(40.0)
+        measure.update()  # seed at 40 deg
+
+        imu.gyro = (0.0, 0.0, 0.6)  # pure spin about n_stone
+        measure.update()  # spin start
+
+        imu.gyro = (0.0, 0.0, 0.0)  # spin just stopped
+        imu.gravity = _gravity_for_angle(42.0)  # still-settling residual
+        measure.update()  # spin end logged here; settle hold begins
+
+        assert abs(measure.angle() - 40.0) <= 0.5, (
+            "filter tracked {:.2f} the instant the spin stopped, before the "
+            "settle hold could do anything".format(measure.angle())
+        )
+
+        now[0] += measure_module._SETTLE_HOLD_MS + 50  # hold has now elapsed
+        imu.gravity = _gravity_for_angle(42.0)  # residual has decayed no further
+        for _ in range(10):
+            measure.update()
+
+        assert abs(measure.angle() - 42.0) <= 0.5, (
+            "filter stayed frozen at {:.2f} long after the settle hold "
+            "elapsed, instead of resuming tracking".format(measure.angle())
+        )
+    finally:
+        measure_module.ticks_ms = _utime.ticks_ms
+        measure_module.ticks_diff = _utime.ticks_diff
 
 
 def test_stationary_device_does_not_oscillate():
