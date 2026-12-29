@@ -120,13 +120,13 @@ Each update cycle (`services/measure.py: MeasureService.update`):
 
 ### Smoothing filter
 
-The filter is an exponential moving average (EMA) with two different alpha values:
+The filter is an exponential moving average (EMA) with three alpha values:
 
 | Condition | Alpha | Effect |
 |-----------|-------|--------|
-| Spinning, or within the settle hold after a spin ends | 0.995 | Freeze completely — any `raw` movement here is quaternion settling, not real motion |
+| Spinning, or within the settle hold after a spin ends | 1.0 | Pin exactly — none of `raw` blends in, not even a trickle |
 | Spike (deviation ≥ 10°), moving (vel ≥ 0.10°/frame), or deviation ≥ 0.4° | 0.70 | Light smoothing — follow the blade |
-| Still | 0.995 | Heavy smoothing — freeze the display |
+| Still | 0.995 | Heavy smoothing — freeze the display, but still absorb a slow legitimate bias correction |
 
 ```
 angle_new = α × angle_old + (1 − α) × raw
@@ -140,8 +140,8 @@ The sensor is magnetically attached and can be accidentally spun like a coin whi
 
 The filter handles this in two stages (`measure.py: _smooth`, `_select_alpha`, `_settling`):
 
-**Stage 1 — freeze throughout the spin:**
-While `_is_spinning_on_stone()` is True, alpha is unconditionally 0.995 — not gated on how large the deviation is. Any `raw` movement during a confirmed coin-spin is quaternion settling, never real motion, so none of it is allowed to leak into the displayed angle, however gradual.
+**Stage 1 — pin exactly throughout the spin:**
+While `_is_spinning_on_stone()` is True, alpha is unconditionally 1.0 — not gated on how large the deviation is, and not the stationary case's 0.995 either. 0.995 still blends in 0.5% of `raw` every tick; negligible for a brief spin, but a long or fast one eventually catches most of the way up to whatever `raw` is reading, the same leak just slower. A confirmed coin-spin's angle is mathematically invariant, so there's no reason to let any of `raw` in at all, however gradual the drift.
 
 **Stage 2 — settle hold after the spin stops:**
 When the coin-spin ends (`_is_spinning_on_stone()` returns False — the rotation drops below 0.5 rad/s along `n_stone`, or stays fast but is no longer purely axial), the freeze continues for a further `_SETTLE_HOLD_MS` (400 ms) before the filter trusts `raw` again:

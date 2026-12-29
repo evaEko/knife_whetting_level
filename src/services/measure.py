@@ -7,7 +7,11 @@ _DRIFT_DEV_THRESHOLD = 0.4
 _SPIKE_THRESHOLD     = 10.0
 _SPIN_THRESHOLD      = 0.5     # rad/s, matches the old is_spinning() default
 _SPIN_PURITY_THRESHOLD = 0.87  # cos(~29.5 deg); coin-spin axis within ~30 deg of n_stone
-_ALPHA_FROZEN        = 0.995
+_ALPHA_FROZEN        = 0.995  # stationary device: heavy damping, but still
+                               # absorbs a slow legitimate bias correction
+_ALPHA_HOLD          = 1.0    # confirmed spin / settle hold: literal pin --
+                               # the math guarantees the angle hasn't moved,
+                               # so none of raw should blend in, not even 0.5%
 _ALPHA_ACTIVE        = 0.70
 _LOG_INTERVAL        = 150
 _SETTLE_HOLD_MS      = 400    # hold the freeze this long after a spin ends --
@@ -85,13 +89,13 @@ class MeasureService:
         return spin_purity(gyro, axis) >= _SPIN_PURITY_THRESHOLD
 
     def _select_alpha(self, raw, holding):
-        """Freeze completely during a confirmed coin-spin, and for a brief
-        settle hold after it ends: any raw movement during either is
-        transient quaternion settling, not real motion, regardless of how
-        small. Otherwise track real deviations at the active rate; hold
-        steady when there's none."""
+        """Pin the angle completely during a confirmed coin-spin, and for a
+        brief settle hold after it ends: the invariance math guarantees it
+        hasn't moved, so none of raw blends in, not even the stationary
+        case's small damping leak. Otherwise track real deviations at the
+        active rate; hold steady (with that small leak) when there's none."""
         if holding:
-            return _ALPHA_FROZEN
+            return _ALPHA_HOLD
         smooth_vel = abs(self._angle - self._prev_angle)
         deviation  = abs(raw - self._angle)
         if deviation >= _SPIKE_THRESHOLD or smooth_vel >= _DRIFT_VEL_THRESHOLD or deviation >= _DRIFT_DEV_THRESHOLD:
