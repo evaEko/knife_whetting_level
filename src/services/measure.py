@@ -9,7 +9,10 @@ _SPIN_THRESHOLD      = 0.5     # rad/s, matches the old is_spinning() default
 _SPIN_PURITY_THRESHOLD = 0.87  # cos(~29.5 deg); coin-spin axis within ~30 deg of n_stone
 _ALPHA_FROZEN        = 0.995
 _ALPHA_ACTIVE        = 0.70
-_LOG_INTERVAL        = 500
+_LOG_INTERVAL        = 150
+_SETTLE_HOLD_MS      = 400    # hold the freeze this long after a spin ends --
+                               # the BNO085's quaternion can still be re-
+                               # converging even once the rotation itself stops
 
 
 class MeasureService:
@@ -20,13 +23,15 @@ class MeasureService:
         self._angle       = None
         self._prev_angle  = None
         self._last_log    = 0
+        self._was_spinning = False
+        self._spin_end_tick = None
 
     def update(self):
         raw = self._read_raw_angle()
         if raw is None:
             return False
         self._smooth(raw)
-        self._log_periodically()
+        self._log_periodically(raw)
         return True
 
     def _read_raw_angle(self):
@@ -44,14 +49,27 @@ class MeasureService:
             self._prev_angle = raw
             return
         spinning = self._is_spinning_on_stone()
-        self._snap_if_stopped(raw, spinning)
-        alpha = self._select_alpha(raw, spinning)
+        if spinning and not self._was_spinning:
+            log("spin start: raw={:.2f} angle={:.2f}".format(raw, self._angle))
+        elif self._was_spinning and not spinning:
+            log("spin end: raw={:.2f} angle={:.2f}".format(raw, self._angle))
+            self._spin_end_tick = ticks_ms()
+        self._was_spinning = spinning
+        holding = spinning or self._settling()
+        self._snap_if_stopped(raw, holding)
+        alpha = self._select_alpha(raw, holding)
         self._prev_angle = self._angle
         self._angle = alpha * self._angle + (1.0 - alpha) * raw
 
-    def _snap_if_stopped(self, raw, spinning):
-        """If the filter is lost after a coin-spin but that spin has stopped, snap to raw."""
-        if not spinning and abs(raw - self._angle) >= _SPIKE_THRESHOLD:
+    def _settling(self):
+        """True for a brief window after a spin ends, before trusting raw again."""
+        return (self._spin_end_tick is not None
+                and ticks_diff(ticks_ms(), self._spin_end_tick) < _SETTLE_HOLD_MS)
+
+    def _snap_if_stopped(self, raw, holding):
+        """If the filter is lost after a coin-spin (and its settle hold) has
+        ended, snap to raw."""
+        if not holding and abs(raw - self._angle) >= _SPIKE_THRESHOLD:
             self._angle = raw
             self._prev_angle = raw
 
@@ -66,22 +84,29 @@ class MeasureService:
             return False
         return spin_purity(gyro, axis) >= _SPIN_PURITY_THRESHOLD
 
-    def _select_alpha(self, raw, spinning):
-        """Freeze only on a spike that's actually a coin-spin; track a spike-sized
-        but impure (real-motion) deviation at the active rate; hold steady
-        otherwise."""
+    def _select_alpha(self, raw, holding):
+        """Freeze completely during a confirmed coin-spin, and for a brief
+        settle hold after it ends: any raw movement during either is
+        transient quaternion settling, not real motion, regardless of how
+        small. Otherwise track real deviations at the active rate; hold
+        steady when there's none."""
+        if holding:
+            return _ALPHA_FROZEN
         smooth_vel = abs(self._angle - self._prev_angle)
         deviation  = abs(raw - self._angle)
-        if deviation >= _SPIKE_THRESHOLD:
-            return _ALPHA_FROZEN if spinning else _ALPHA_ACTIVE
-        if smooth_vel >= _DRIFT_VEL_THRESHOLD or deviation >= _DRIFT_DEV_THRESHOLD:
+        if deviation >= _SPIKE_THRESHOLD or smooth_vel >= _DRIFT_VEL_THRESHOLD or deviation >= _DRIFT_DEV_THRESHOLD:
             return _ALPHA_ACTIVE
         return _ALPHA_FROZEN
 
-    def _log_periodically(self):
+    def _log_periodically(self, raw):
         if ticks_diff(ticks_ms(), self._last_log) >= _LOG_INTERVAL:
             self._last_log = ticks_ms()
-            log("angle={:.2f}".format(self.angle()))
+            gyro = self._imu.get_angular_velocity()
+            axis = self._calibration.n_stone
+            rate = spin_rate(gyro, axis)
+            purity = spin_purity(gyro, axis)
+            log("angle={:.2f} raw={:.2f} gyro=({:.2f},{:.2f},{:.2f}) rate={:.2f} purity={:.2f}".format(
+                self.angle(), raw, gyro[0], gyro[1], gyro[2], rate, purity))
 
     def reset_angle(self):
         self._angle = None
